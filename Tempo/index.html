@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tempo no Mundo</title>
+<meta name="theme-color" content="#14447a">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    min-height: 100vh; display: grid; place-items: center; padding: 16px;
+    font-family: system-ui, sans-serif; color: #fff;
+    background: linear-gradient(160deg, #14447a, #3a8fd6);
+    text-shadow: 0 1px 4px rgba(0,0,0,.6);
+  }
+  main { width: 100%; max-width: 380px; text-align: center; }
+  h1 { font-size: 1.4rem; margin-bottom: 16px; }
+  input, button {
+    width: 100%; padding: 12px; margin-bottom: 10px;
+    border: 0; border-radius: 10px; font-size: 1rem;
+  }
+  input { background: #fff; color: #111; text-shadow: none; }
+  #fundo { position: fixed; inset: 0; z-index: -1; background: center / cover no-repeat; }
+  #resultados button { background: rgba(0,0,0,.65); text-align: left; }
+  #credito { font-size: .8rem; margin-bottom: 12px; }
+  #credito a { color: #fff; }
+  button { background: #0b2545; color: #fff; cursor: pointer; }
+  .cartao { background: rgba(0,0,0,.4); border-radius: 20px; padding: 24px; margin: 8px 0 16px; }
+  #icone { width: 160px; height: 160px; }
+  #temp { font-size: 4rem; font-weight: 700; }
+  #desc::first-letter { text-transform: uppercase; }
+  #detalhes, #hora { opacity: .85; margin-top: 8px; font-size: .9rem; }
+  #estado { min-height: 1.5em; margin-bottom: 8px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="fundo"></div>
+<main>
+  <h1>Tempo no Mundo</h1>
+  <form id="pesquisa">
+    <input id="cidade" type="search" placeholder="Escreve uma cidade" aria-label="Cidade" required>
+    <button>Procurar</button>
+  </form>
+  <div id="resultados"></div>
+  <p id="estado" role="status"></p>
+
+  <section class="cartao" id="cartao" hidden>
+    <h2 id="local"></h2>
+    <img id="icone" alt="">
+    <div id="temp"></div>
+    <p id="desc"></p>
+    <p id="detalhes"></p>
+    <p id="hora"></p>
+  </section>
+
+  <p id="credito" hidden>Foto de <a id="autor" target="_blank" rel="noopener"></a> no <a href="https://unsplash.com/?utm_source=tempo_no_mundo&utm_medium=referral" target="_blank" rel="noopener">Unsplash</a></p>
+  <button id="atualizar">Atualizar</button>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const nomesPT = new Intl.DisplayNames(["pt-PT"], { type: "region" });
+const nomesEN = new Intl.DisplayNames(["en"], { type: "region" });
+
+// localStorage pode falhar (modo privado, etc.)
+const ler = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const gravar = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+
+const chave = "3a00e73e15af022ec7dd96874f0d75cb";
+const chaveFoto = "ncMNFZ1lUWeq35uV1BwG6tPzFNmziRtjML0TwYm3iHY";
+
+let cidade = { nome: "Lisboa", en: "Lisbon", pais: "PT", lat: 38.7167, lon: -9.1333 };
+try { cidade = JSON.parse(ler("cidade")) || cidade; } catch {}
+
+const nomeCompleto = c => [c.nome, c.estado, nomesPT.of(c.pais)].filter(Boolean).join(", ");
+
+async function api(caminho, params) {
+  const url = `https://api.openweathermap.org/${caminho}?` + new URLSearchParams({ ...params, appid: chave });
+  const r = await fetch(url);
+  if (r.status === 401) throw new Error("Chave inválida ou ainda não ativada.");
+  if (!r.ok) throw new Error(`Erro ${r.status} no OpenWeather.`);
+  return r.json();
+}
+
+const mensagem = e => e instanceof TypeError ? "Sem ligação." : e.message;
+
+// Foto da cidade no Unsplash (guardada para poupar pedidos: o plano demo tem 50 por hora)
+async function carregarFoto(c, atual) {
+  $("fundo").style.backgroundImage = "";
+  $("credito").hidden = true;
+  const cache = `foto-${c.lat},${c.lon}`;
+  try {
+    let foto = JSON.parse(ler(cache));
+    if (!foto) {
+      const params = new URLSearchParams({
+        query: `${c.en} ${nomesEN.of(c.pais)}`, per_page: 1, content_filter: "high",
+        orientation: innerHeight > innerWidth ? "portrait" : "landscape"
+      });
+      const r = await fetch(`https://api.unsplash.com/search/photos?${params}`,
+        { headers: { Authorization: `Client-ID ${chaveFoto}` } });
+      if (!r.ok) {
+        if (atual === pedido) $("estado").textContent = r.status === 401
+          ? "Chave do Unsplash inválida." : "Unsplash indisponível (limite de pedidos?).";
+        return;
+      }
+      const p = (await r.json()).results[0];
+      if (!p) return;
+      foto = { url: p.urls.regular, autor: p.user.name, perfil: p.user.links.html };
+      gravar(cache, JSON.stringify(foto));
+    }
+    if (atual !== pedido) return;
+    $("fundo").style.backgroundImage =
+      `linear-gradient(rgba(0,0,0,.25), rgba(0,0,0,.45)), url("${foto.url}")`;
+    $("autor").textContent = foto.autor;
+    $("autor").href = foto.perfil + "?utm_source=tempo_no_mundo&utm_medium=referral";
+    $("credito").hidden = false;
+  } catch {} // sem foto fica o fundo azul
+}
+
+function mostrar(d, c) {
+  const w = d.weather[0];
+  $("local").textContent = nomeCompleto(c);
+  $("icone").src = `https://openweathermap.org/img/wn/${w.icon}@4x.png`;
+  $("icone").alt = w.description;
+  $("temp").textContent = `${Math.round(d.main.temp)} °C`;
+  $("desc").textContent = w.description;
+  $("detalhes").textContent =
+    `Sensação ${Math.round(d.main.feels_like)} °C · Humidade ${d.main.humidity}% · Vento ${Math.round(d.wind.speed * 3.6)} km/h`;
+  $("hora").textContent = "Medido em " + new Date(d.dt * 1000).toLocaleString("pt-PT");
+  $("cartao").hidden = false;
+}
+
+let pedido = 0;
+async function carregar() {
+  const c = cidade;
+  const atual = ++pedido;
+  const cache = `tempo-${c.lat},${c.lon}`;
+  $("cartao").hidden = true;
+  $("estado").textContent = "A carregar…";
+  carregarFoto(c, atual);
+
+  try {
+    const dados = await api("data/2.5/weather", { lat: c.lat, lon: c.lon, units: "metric", lang: "pt" });
+    if (atual !== pedido) return;
+    gravar(cache, JSON.stringify(dados));
+    mostrar(dados, c);
+    if ($("estado").textContent === "A carregar…") $("estado").textContent = "";
+  } catch (e) {
+    if (atual !== pedido) return;
+    const guardado = ler(cache);
+    if (guardado) mostrar(JSON.parse(guardado), c);
+    $("estado").textContent = mensagem(e) + (guardado ? " A mostrar os últimos dados." : "");
+  }
+}
+
+$("pesquisa").onsubmit = async ev => {
+  ev.preventDefault();
+  const texto = $("cidade").value.trim();
+  $("resultados").replaceChildren();
+  if (!texto) return;
+  $("estado").textContent = "A procurar…";
+  try {
+    const lista = await api("geo/1.0/direct", { q: texto, limit: 5 });
+    $("estado").textContent = lista.length ? "Escolhe a cidade:" : "Cidade não encontrada.";
+    for (const l of lista) {
+      const c = { nome: l.local_names?.pt || l.name, en: l.local_names?.en || l.name,
+                  estado: l.state, pais: l.country, lat: l.lat, lon: l.lon };
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = nomeCompleto(c);
+      b.onclick = () => {
+        cidade = c;
+        gravar("cidade", JSON.stringify(c));
+        $("resultados").replaceChildren();
+        $("cidade").value = "";
+        carregar();
+      };
+      $("resultados").append(b);
+    }
+  } catch (e) {
+    $("estado").textContent = mensagem(e);
+  }
+};
+
+$("atualizar").onclick = carregar;
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+carregar();
+</script>
+</body>
+</html>
